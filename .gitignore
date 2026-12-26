@@ -1,0 +1,25 @@
+# Rust build artifacts
+/target/
+
+# Windows single-EXE build output & WebView2 runtime data
+/UniOffice.exe
+/UniOffice.exe.WebView2/
+*.WebView2/
+
+# Local cargo toolchain helper binaries (generated/copied by build-windows.ps1)
+/.cargo/tools/*.exe
+
+# Frontend dependencies & build artifacts
+/frontend/node_modules/
+/frontend/dist/
+/frontend/tsconfig.tsbuildinfo
+
+# Logs & local environment
+*.log
+.env
+.env.local
+.env.*.local
+
+# OS / Editor
+.DS_Store
+Thumbs.db
