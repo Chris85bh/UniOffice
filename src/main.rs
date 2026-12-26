@@ -10,14 +10,14 @@ use std::borrow::Cow;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use tao::dpi::LogicalSize;
+use tao::dpi::{LogicalSize, PhysicalPosition};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
-use tao::window::WindowBuilder;
+use tao::window::{Window, WindowBuilder};
 use wry::{DragDropEvent, WebViewBuilder};
 
 use crate::fs_bridge::FsBridge;
-use crate::settings::SettingsStore;
+use crate::settings::{SettingsStore, WindowState, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
 
 #[derive(Debug)]
 enum UserEvent {
@@ -91,10 +91,32 @@ fn main() -> wry::Result<()> {
         });
     });
 
+    let initial_window_state = WindowState::load();
+
     let mut window_builder = WindowBuilder::new()
         .with_title("UniOffice")
-        .with_inner_size(LogicalSize::new(1360.0, 860.0))
-        .with_min_inner_size(LogicalSize::new(900.0, 600.0));
+        .with_inner_size(LogicalSize::new(
+            initial_window_state.width,
+            initial_window_state.height,
+        ))
+        .with_min_inner_size(LogicalSize::new(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT))
+        .with_maximized(initial_window_state.maximized);
+
+    if let (Some(x), Some(y)) = (initial_window_state.x, initial_window_state.y) {
+        let is_visible_on_any_monitor = event_loop.available_monitors().any(|monitor| {
+            let mpos = monitor.position();
+            let msize = monitor.size();
+            let left = mpos.x;
+            let top = mpos.y;
+            let right = mpos.x + msize.width as i32;
+            let bottom = mpos.y + msize.height as i32;
+            // Ensure title bar is reachable on this monitor
+            x >= left - 200 && x <= right - 120 && y >= top - 10 && y <= bottom - 60
+        });
+        if is_visible_on_any_monitor {
+            window_builder = window_builder.with_position(PhysicalPosition::new(x, y));
+        }
+    }
 
     #[cfg(target_os = "windows")]
     {
@@ -162,14 +184,81 @@ fn main() -> wry::Result<()> {
 
     let webview = builder.build(&window)?;
 
+    let mut tracked_window_state = initial_window_state.clone();
+    let mut saved_window_state = initial_window_state;
+
+    let capture_normal_position = |window: &Window, state: &mut WindowState| {
+        if let Ok(pos) = window.outer_position() {
+            if pos.x > -30000 && pos.y > -30000 {
+                state.x = Some(pos.x);
+                state.y = Some(pos.y);
+            }
+        }
+    };
+
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
 
         match event {
             Event::WindowEvent {
+                event: WindowEvent::Moved(_),
+                ..
+            } => {
+                if !window.is_minimized() && !window.is_maximized() {
+                    capture_normal_position(&window, &mut tracked_window_state);
+                }
+            }
+            Event::WindowEvent {
+                event: WindowEvent::Resized(new_size),
+                ..
+            } => {
+                if !window.is_minimized() {
+                    let is_maximized = window.is_maximized();
+                    tracked_window_state.maximized = is_maximized;
+                    if !is_maximized && new_size.width > 0 && new_size.height > 0 {
+                        let logical: LogicalSize<f64> = new_size.to_logical(window.scale_factor());
+                        tracked_window_state.width = logical.width;
+                        tracked_window_state.height = logical.height;
+                        capture_normal_position(&window, &mut tracked_window_state);
+                        tracked_window_state = tracked_window_state.clone().sanitized();
+                    }
+                    if tracked_window_state.maximized != saved_window_state.maximized {
+                        if tracked_window_state.save().is_ok() {
+                            saved_window_state = tracked_window_state.clone();
+                        }
+                    }
+                }
+            }
+            Event::WindowEvent {
+                event: WindowEvent::Focused(false),
+                ..
+            } => {
+                if tracked_window_state != saved_window_state {
+                    if tracked_window_state.save().is_ok() {
+                        saved_window_state = tracked_window_state.clone();
+                    }
+                }
+            }
+            Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                if !window.is_minimized() {
+                    let is_maximized = window.is_maximized();
+                    tracked_window_state.maximized = is_maximized;
+                    if !is_maximized {
+                        let size = window.inner_size();
+                        if size.width > 0 && size.height > 0 {
+                            let logical: LogicalSize<f64> = size.to_logical(window.scale_factor());
+                            tracked_window_state.width = logical.width;
+                            tracked_window_state.height = logical.height;
+                        }
+                        capture_normal_position(&window, &mut tracked_window_state);
+                        tracked_window_state = tracked_window_state.clone().sanitized();
+                    }
+                }
+                let _ = tracked_window_state.save();
+
                 // Clean up instance.json before process exits
                 let _ = instance_guard.take();
                 *control_flow = ControlFlow::Exit;

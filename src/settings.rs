@@ -84,8 +84,97 @@ pub fn app_data_dir() -> PathBuf {
     dir
 }
 
+pub const DEFAULT_WINDOW_WIDTH: f64 = 1360.0;
+pub const DEFAULT_WINDOW_HEIGHT: f64 = 860.0;
+pub const MIN_WINDOW_WIDTH: f64 = 900.0;
+pub const MIN_WINDOW_HEIGHT: f64 = 600.0;
+const MAX_WINDOW_DIMENSION: f64 = 10000.0;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowState {
+    #[serde(default = "default_window_width")]
+    pub width: f64,
+    #[serde(default = "default_window_height")]
+    pub height: f64,
+    #[serde(default)]
+    pub x: Option<i32>,
+    #[serde(default)]
+    pub y: Option<i32>,
+    #[serde(default)]
+    pub maximized: bool,
+}
+
+fn default_window_width() -> f64 {
+    DEFAULT_WINDOW_WIDTH
+}
+
+fn default_window_height() -> f64 {
+    DEFAULT_WINDOW_HEIGHT
+}
+
+impl Default for WindowState {
+    fn default() -> Self {
+        Self {
+            width: DEFAULT_WINDOW_WIDTH,
+            height: DEFAULT_WINDOW_HEIGHT,
+            x: None,
+            y: None,
+            maximized: false,
+        }
+    }
+}
+
+impl WindowState {
+    pub fn sanitized(mut self) -> Self {
+        self.width = if self.width.is_finite() {
+            self.width
+                .round()
+                .clamp(MIN_WINDOW_WIDTH, MAX_WINDOW_DIMENSION)
+        } else {
+            DEFAULT_WINDOW_WIDTH
+        };
+        self.height = if self.height.is_finite() {
+            self.height
+                .round()
+                .clamp(MIN_WINDOW_HEIGHT, MAX_WINDOW_DIMENSION)
+        } else {
+            DEFAULT_WINDOW_HEIGHT
+        };
+        match (self.x, self.y) {
+            (Some(x), Some(y)) if x > -30000 && y > -30000 => {}
+            _ => {
+                self.x = None;
+                self.y = None;
+            }
+        }
+        self
+    }
+
+    pub fn load() -> Self {
+        let path = window_state_file_path();
+        fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<WindowState>(&raw).ok())
+            .unwrap_or_default()
+            .sanitized()
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let clean = self.clone().sanitized();
+        let path = window_state_file_path();
+        let json = serde_json::to_string_pretty(&clean)
+            .map_err(|e| format!("Failed to serialize window state: {}", e))?;
+        fs::write(&path, json).map_err(|e| format!("Failed to save window state: {}", e))
+    }
+}
+
 pub fn settings_file_path() -> PathBuf {
     app_data_dir().join("settings.json")
+}
+
+pub fn window_state_file_path() -> PathBuf {
+    app_data_dir().join("window-state.json")
 }
 
 #[derive(Clone)]
