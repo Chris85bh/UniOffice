@@ -213,6 +213,7 @@ export const ExcelEditor: React.FC<EditorProps> = ({
     set: setWorkbook,
     undo: undoHistory,
     redo: redoHistory,
+    markSaved,
   } = useHistory<WorkbookSnapshot>(
     () => ({
       sheets: initialSheets,
@@ -238,18 +239,18 @@ export const ExcelEditor: React.FC<EditorProps> = ({
   const selectedRaw = activeSheet.rows[selected.r]?.[selected.c] ?? '';
 
   const handleUndo = useCallback(() => {
-    const restored = undoHistory();
-    if (restored) {
-      setActiveSheetIdx((idx) => Math.min(idx, restored.sheets.length - 1));
-      onDirtyChange(true);
+    const res = undoHistory();
+    if (res) {
+      setActiveSheetIdx((idx) => Math.min(idx, res.value.sheets.length - 1));
+      onDirtyChange(res.isDirty);
     }
   }, [undoHistory, onDirtyChange]);
 
   const handleRedo = useCallback(() => {
-    const restored = redoHistory();
-    if (restored) {
-      setActiveSheetIdx((idx) => Math.min(idx, restored.sheets.length - 1));
-      onDirtyChange(true);
+    const res = redoHistory();
+    if (res) {
+      setActiveSheetIdx((idx) => Math.min(idx, res.value.sheets.length - 1));
+      onDirtyChange(res.isDirty);
     }
   }, [redoHistory, onDirtyChange]);
 
@@ -282,9 +283,10 @@ export const ExcelEditor: React.FC<EditorProps> = ({
       zoomIn,
       zoomOut,
       resetZoom,
+      markSaved,
     });
     return () => registerHandle(null);
-  }, [registerHandle, tab.title, workbookRef, handleUndo, handleRedo, zoomIn, zoomOut, resetZoom]);
+  }, [registerHandle, tab.title, workbookRef, handleUndo, handleRedo, zoomIn, zoomOut, resetZoom, markSaved]);
 
   const updateCell = (r: number, c: number, val: string) => {
     setWorkbook(

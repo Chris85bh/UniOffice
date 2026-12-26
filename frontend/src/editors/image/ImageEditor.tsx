@@ -14,6 +14,7 @@ import { UndoRedoButtons } from '../../components/UndoRedoButtons';
 import { ZoomControls } from '../../components/ZoomControls';
 
 interface ImageSnapshot {
+  id: number;
   imageData: ImageData;
   brightness: number;
   contrast: number;
@@ -31,6 +32,8 @@ export const ImageEditor: React.FC<EditorProps> = ({
   const pastRef = useRef<ImageSnapshot[]>([]);
   const currentRef = useRef<ImageSnapshot | null>(null);
   const futureRef = useRef<ImageSnapshot[]>([]);
+  const nextSnapIdRef = useRef(1);
+  const savedSnapIdRef = useRef(1);
   const drawingRef = useRef(false);
   const loadedKeyRef = useRef<string | null>(null);
   const sliderStartRef = useRef<{
@@ -84,7 +87,9 @@ export const ImageEditor: React.FC<EditorProps> = ({
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext('2d');
       if (!canvas || !ctx) return;
+      nextSnapIdRef.current += 1;
       const nextSnap: ImageSnapshot = {
+        id: nextSnapIdRef.current,
         imageData: ctx.getImageData(0, 0, canvas.width, canvas.height),
         brightness: overrideFilters?.brightness ?? filtersRef.current.brightness,
         contrast: overrideFilters?.contrast ?? filtersRef.current.contrast,
@@ -113,7 +118,7 @@ export const ImageEditor: React.FC<EditorProps> = ({
     currentRef.current = prev;
     applySnapshot(prev);
     syncHistoryFlags();
-    onDirtyChange(true);
+    onDirtyChange(prev.id !== savedSnapIdRef.current);
   }, [applySnapshot, syncHistoryFlags, onDirtyChange]);
 
   const redo = useCallback(() => {
@@ -126,8 +131,14 @@ export const ImageEditor: React.FC<EditorProps> = ({
     currentRef.current = next;
     applySnapshot(next);
     syncHistoryFlags();
-    onDirtyChange(true);
+    onDirtyChange(next.id !== savedSnapIdRef.current);
   }, [applySnapshot, syncHistoryFlags, onDirtyChange]);
+
+  const markSaved = useCallback(() => {
+    if (currentRef.current) {
+      savedSnapIdRef.current = currentRef.current.id;
+    }
+  }, []);
 
   const zoomIn = useCallback(
     () => setZoom((z) => Math.min(3, +(z + 0.15).toFixed(2))),
@@ -151,9 +162,13 @@ export const ImageEditor: React.FC<EditorProps> = ({
     if (!ctx) return;
 
     const initHistory = () => {
+      nextSnapIdRef.current += 1;
+      const initId = nextSnapIdRef.current;
+      savedSnapIdRef.current = initId;
       pastRef.current = [];
       futureRef.current = [];
       currentRef.current = {
+        id: initId,
         imageData: ctx.getImageData(0, 0, canvas.width, canvas.height),
         brightness: 100,
         contrast: 100,
@@ -230,9 +245,10 @@ export const ImageEditor: React.FC<EditorProps> = ({
       zoomIn,
       zoomOut,
       resetZoom,
+      markSaved,
     });
     return () => registerHandle(null);
-  }, [registerHandle, tab.title, brightness, contrast, grayscale, undo, redo, zoomIn, zoomOut, resetZoom]);
+  }, [registerHandle, tab.title, brightness, contrast, grayscale, undo, redo, zoomIn, zoomOut, resetZoom, markSaved]);
 
   const beginSliderEdit = () => {
     sliderStartRef.current = { ...filtersRef.current };
@@ -249,6 +265,8 @@ export const ImageEditor: React.FC<EditorProps> = ({
       start.grayscale !== cur.grayscale
     ) {
       pushHistory(cur);
+    } else if (currentRef.current) {
+      onDirtyChange(currentRef.current.id !== savedSnapIdRef.current);
     }
   };
 

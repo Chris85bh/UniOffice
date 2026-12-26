@@ -187,6 +187,7 @@ export const WordEditor: React.FC<EditorProps> = ({
   const [zoom, setZoom] = useState(1);
   const dirtyRef = useRef(false);
   const loadedKeyRef = useRef<string | null>(null);
+  const savedHtmlRef = useRef<string>('');
 
   const zoomIn = useCallback(
     () => setZoom((z) => Math.min(2, +(z + 0.1).toFixed(2))),
@@ -220,7 +221,7 @@ export const WordEditor: React.FC<EditorProps> = ({
     onUpdate: ({ editor: ed }) => {
       setWordCount(ed.getText().replace(/\s+/g, '').length);
       if (dirtyRef.current) {
-        onDirtyChange(true);
+        onDirtyChange(ed.getHTML() !== savedHtmlRef.current);
       }
     },
   });
@@ -233,6 +234,7 @@ export const WordEditor: React.FC<EditorProps> = ({
     loadedKeyRef.current = key;
 
     if (tab.bytes.length === 0) {
+      savedHtmlRef.current = editor.getHTML();
       setWordCount(editor.getText().replace(/\s+/g, '').length);
       dirtyRef.current = true;
       setLoading(false);
@@ -251,6 +253,7 @@ export const WordEditor: React.FC<EditorProps> = ({
       .then((res) => {
         if (cancelled) return;
         editor.commands.setContent(res.value || '<p></p>');
+        savedHtmlRef.current = editor.getHTML();
         setWordCount(editor.getText().replace(/\s+/g, '').length);
         dirtyRef.current = true;
         setLoading(false);
@@ -258,6 +261,7 @@ export const WordEditor: React.FC<EditorProps> = ({
       .catch(() => {
         if (cancelled) return;
         editor.commands.setContent('<p>无法解析该 Word 文档，请检查文件是否损坏。</p>');
+        savedHtmlRef.current = editor.getHTML();
         dirtyRef.current = true;
         setLoading(false);
       });
@@ -291,6 +295,9 @@ export const WordEditor: React.FC<EditorProps> = ({
       zoomIn,
       zoomOut,
       resetZoom,
+      markSaved: () => {
+        savedHtmlRef.current = editor.getHTML();
+      },
     });
     return () => registerHandle(null);
   }, [editor, registerHandle, zoomIn, zoomOut, resetZoom]);

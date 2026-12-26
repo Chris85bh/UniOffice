@@ -38,6 +38,8 @@ export interface EditorHandle {
   zoomOut?: () => void;
   /** Reset zoom to 100% */
   resetZoom?: () => void;
+  /** Notify editor that current state has been saved to disk */
+  markSaved?: () => void;
 }
 
 export interface EditorProps {

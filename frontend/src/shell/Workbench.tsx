@@ -125,6 +125,7 @@ export const Workbench: React.FC = () => {
         try {
           const bytes = await handle.exportBytes();
           await writeNativeFile(tab.path, bytes);
+          handle.markSaved?.();
           setTabDirty(tab.id, false);
         } catch {
           // Ignore transient auto-save errors; user can still manually save
@@ -156,7 +157,10 @@ export const Workbench: React.FC = () => {
     try {
       setSaving(true);
       const bytes = await handle.exportBytes();
-      await saveActiveTab(bytes, handle.defaultExt, saveAs);
+      const ok = await saveActiveTab(bytes, handle.defaultExt, saveAs);
+      if (ok) {
+        handle.markSaved?.();
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : '导出失败', 'error');
     } finally {

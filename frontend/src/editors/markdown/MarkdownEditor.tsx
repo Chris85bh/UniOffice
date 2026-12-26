@@ -62,6 +62,7 @@ export const MarkdownEditor: React.FC<EditorProps> = ({
     set: setContent,
     undo: undoHistory,
     redo: redoHistory,
+    markSaved,
   } = useHistory<string>(() => initialText, { maxHistory: 100 });
 
   const [mode, setMode] = useState<ViewMode>('split');
@@ -142,14 +143,16 @@ export const MarkdownEditor: React.FC<EditorProps> = ({
   }, [mode, syncScrollPosition]);
 
   const handleUndo = useCallback(() => {
-    if (undoHistory() !== undefined) {
-      onDirtyChange(true);
+    const res = undoHistory();
+    if (res) {
+      onDirtyChange(res.isDirty);
     }
   }, [undoHistory, onDirtyChange]);
 
   const handleRedo = useCallback(() => {
-    if (redoHistory() !== undefined) {
-      onDirtyChange(true);
+    const res = redoHistory();
+    if (res) {
+      onDirtyChange(res.isDirty);
     }
   }, [redoHistory, onDirtyChange]);
 
@@ -174,9 +177,10 @@ export const MarkdownEditor: React.FC<EditorProps> = ({
       zoomIn,
       zoomOut,
       resetZoom,
+      markSaved,
     });
     return () => registerHandle(null);
-  }, [registerHandle, contentRef, defaultExt, handleUndo, handleRedo, zoomIn, zoomOut, resetZoom]);
+  }, [registerHandle, contentRef, defaultExt, handleUndo, handleRedo, zoomIn, zoomOut, resetZoom, markSaved]);
 
   const renderedHtml = useMemo(() => {
     const raw = marked.parse(content, { gfm: true, breaks: true }) as string;

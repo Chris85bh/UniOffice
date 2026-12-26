@@ -152,6 +152,7 @@ export const MindMapEditor: React.FC<EditorProps> = ({
     set: setRoot,
     undo: undoHistory,
     redo: redoHistory,
+    markSaved,
     reset: resetHistory,
   } = useHistory<MindNode>(createDefaultMindMap, { maxHistory: 50 });
 
@@ -162,16 +163,18 @@ export const MindMapEditor: React.FC<EditorProps> = ({
   const loadedKeyRef = useRef<string | null>(null);
 
   const handleUndo = useCallback(() => {
-    if (undoHistory()) {
+    const res = undoHistory();
+    if (res) {
       setEditingId(null);
-      onDirtyChange(true);
+      onDirtyChange(res.isDirty);
     }
   }, [undoHistory, onDirtyChange]);
 
   const handleRedo = useCallback(() => {
-    if (redoHistory()) {
+    const res = redoHistory();
+    if (res) {
       setEditingId(null);
-      onDirtyChange(true);
+      onDirtyChange(res.isDirty);
     }
   }, [redoHistory, onDirtyChange]);
 
@@ -234,9 +237,10 @@ export const MindMapEditor: React.FC<EditorProps> = ({
       zoomIn,
       zoomOut,
       resetZoom,
+      markSaved,
     });
     return () => registerHandle(null);
-  }, [registerHandle, rootRef, handleUndo, handleRedo, zoomIn, zoomOut, resetZoom]);
+  }, [registerHandle, rootRef, handleUndo, handleRedo, zoomIn, zoomOut, resetZoom, markSaved]);
 
   const mutateTree = (
     fn: (node: MindNode) => MindNode,

@@ -67,6 +67,7 @@ export const PdfEditor: React.FC<EditorProps> = ({
     set: setSnapshot,
     undo: undoHistory,
     redo: redoHistory,
+    markSaved,
     reset: resetHistory,
   } = useHistory<PdfSnapshot | null>(null, { maxHistory: 20 });
 
@@ -82,18 +83,18 @@ export const PdfEditor: React.FC<EditorProps> = ({
   const pdfBytes = snapshot?.bytes ?? null;
 
   const handleUndo = useCallback(() => {
-    const restored = undoHistory();
-    if (restored) {
-      setPageNum(restored.pageNum);
-      onDirtyChange(true);
+    const res = undoHistory();
+    if (res && res.value) {
+      setPageNum(res.value.pageNum);
+      onDirtyChange(res.isDirty);
     }
   }, [undoHistory, onDirtyChange]);
 
   const handleRedo = useCallback(() => {
-    const restored = redoHistory();
-    if (restored) {
-      setPageNum(restored.pageNum);
-      onDirtyChange(true);
+    const res = redoHistory();
+    if (res && res.value) {
+      setPageNum(res.value.pageNum);
+      onDirtyChange(res.isDirty);
     }
   }, [redoHistory, onDirtyChange]);
 
@@ -138,9 +139,10 @@ export const PdfEditor: React.FC<EditorProps> = ({
       zoomIn,
       zoomOut,
       resetZoom,
+      markSaved,
     });
     return () => registerHandle(null);
-  }, [registerHandle, snapshotRef, handleUndo, handleRedo, zoomIn, zoomOut, resetZoom]);
+  }, [registerHandle, snapshotRef, handleUndo, handleRedo, zoomIn, zoomOut, resetZoom, markSaved]);
 
   // Render current page via PDF.js
   useEffect(() => {

@@ -208,9 +208,11 @@ export const PptEditor: React.FC<EditorProps> = ({
     canUndo,
     canRedo,
     set: setSlides,
-    pushPastSnapshot,
+    captureEntry,
+    pushPastEntry,
     undo: undoHistory,
     redo: redoHistory,
+    markSaved,
     reset: resetHistory,
   } = useHistory<Slide[]>(createDefaultSlides, { maxHistory: 50 });
 
@@ -223,18 +225,18 @@ export const PptEditor: React.FC<EditorProps> = ({
   const loadedKeyRef = useRef<string | null>(null);
 
   const handleUndo = useCallback(() => {
-    const restored = undoHistory();
-    if (restored) {
-      setActiveIdx((i) => Math.min(i, Math.max(0, restored.length - 1)));
-      onDirtyChange(true);
+    const res = undoHistory();
+    if (res) {
+      setActiveIdx((i) => Math.min(i, Math.max(0, res.value.length - 1)));
+      onDirtyChange(res.isDirty);
     }
   }, [undoHistory, onDirtyChange]);
 
   const handleRedo = useCallback(() => {
-    const restored = redoHistory();
-    if (restored) {
-      setActiveIdx((i) => Math.min(i, Math.max(0, restored.length - 1)));
-      onDirtyChange(true);
+    const res = redoHistory();
+    if (res) {
+      setActiveIdx((i) => Math.min(i, Math.max(0, res.value.length - 1)));
+      onDirtyChange(res.isDirty);
     }
   }, [redoHistory, onDirtyChange]);
 
@@ -317,9 +319,10 @@ export const PptEditor: React.FC<EditorProps> = ({
       zoomIn,
       zoomOut,
       resetZoom,
+      markSaved,
     });
     return () => registerHandle(null);
-  }, [registerHandle, slidesRef, handleUndo, handleRedo, zoomIn, zoomOut, resetZoom]);
+  }, [registerHandle, slidesRef, handleUndo, handleRedo, zoomIn, zoomOut, resetZoom, markSaved]);
 
   // Keyboard navigation in Presentation mode
   useEffect(() => {
@@ -468,7 +471,7 @@ export const PptEditor: React.FC<EditorProps> = ({
     const origX = el.x;
     const origY = el.y;
 
-    const beforeDrag = slidesRef.current;
+    const beforeDrag = captureEntry();
     let moved = false;
 
     const onMove = (ev: MouseEvent) => {
@@ -490,7 +493,7 @@ export const PptEditor: React.FC<EditorProps> = ({
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
       if (moved) {
-        pushPastSnapshot(beforeDrag);
+        pushPastEntry(beforeDrag);
       }
     };
     window.addEventListener('mousemove', onMove);

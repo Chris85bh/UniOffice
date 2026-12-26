@@ -13,10 +13,20 @@ export interface SetHistoryOptions {
   coalesceKey?: string;
 }
 
+export interface HistoryEntry<T> {
+  id: number;
+  value: T;
+}
+
+export interface HistoryTransition<T> {
+  value: T;
+  isDirty: boolean;
+}
+
 interface HistoryState<T> {
-  past: T[];
-  present: T;
-  future: T[];
+  past: HistoryEntry<T>[];
+  present: HistoryEntry<T>;
+  future: HistoryEntry<T>[];
 }
 
 export function useHistory<T>(
@@ -24,27 +34,37 @@ export function useHistory<T>(
   options?: HistoryOptions
 ) {
   const maxHistory = options?.maxHistory ?? 50;
+  const nextIdRef = useRef(1);
 
-  const [history, setHistory] = useState<HistoryState<T>>(() => ({
-    past: [],
-    present:
+  const [history, setHistory] = useState<HistoryState<T>>(() => {
+    const val =
       typeof initialState === 'function'
         ? (initialState as () => T)()
-        : initialState,
-    future: [],
-  }));
+        : initialState;
+    return {
+      past: [],
+      present: { id: 1, value: val },
+      future: [],
+    };
+  });
 
+  const savedIdRef = useRef<number>(1);
   const historyRef = useRef<HistoryState<T>>(history);
   historyRef.current = history;
 
-  const presentRef = useRef<T>(history.present);
-  presentRef.current = history.present;
+  const presentRef = useRef<T>(history.present.value);
+  presentRef.current = history.present.value;
 
   const lastCoalesceRef = useRef<{ key: string; time: number } | null>(null);
 
+  const allocId = () => {
+    nextIdRef.current += 1;
+    return nextIdRef.current;
+  };
+
   const commit = useCallback((nextState: HistoryState<T>) => {
     historyRef.current = nextState;
-    presentRef.current = nextState.present;
+    presentRef.current = nextState.present.value;
     setHistory(nextState);
   }, []);
 
@@ -53,13 +73,13 @@ export function useHistory<T>(
       const prev = historyRef.current;
       const next =
         typeof nextOrUpdater === 'function'
-          ? (nextOrUpdater as (curr: T) => T)(prev.present)
+          ? (nextOrUpdater as (curr: T) => T)(prev.present.value)
           : nextOrUpdater;
 
-      if (Object.is(next, prev.present)) return;
+      if (Object.is(next, prev.present.value)) return;
 
       if (setOpts?.record === false) {
-        commit({ ...prev, present: next });
+        commit({ ...prev, present: { id: allocId(), value: next } });
         return;
       }
 
@@ -78,7 +98,7 @@ export function useHistory<T>(
         lastCoalesceRef.current = { key: coalesceKey, time: now };
         commit({
           past: prev.past,
-          present: next,
+          present: { id: allocId(), value: next },
           future: [],
         });
         return;
@@ -94,19 +114,24 @@ export function useHistory<T>(
 
       commit({
         past: nextPast,
-        present: next,
+        present: { id: allocId(), value: next },
         future: [],
       });
     },
     [maxHistory, commit]
   );
 
-  /** Record a previously captured snapshot onto past (e.g. after finishing a drag) */
-  const pushPastSnapshot = useCallback(
-    (snapshot: T) => {
+  /** Capture current entry (including revision id) before an unrecorded preview operation like dragging */
+  const captureEntry = useCallback((): HistoryEntry<T> => {
+    return historyRef.current.present;
+  }, []);
+
+  /** Record a previously captured entry onto past (e.g. after finishing a drag) */
+  const pushPastEntry = useCallback(
+    (entry: HistoryEntry<T>) => {
       lastCoalesceRef.current = null;
       const prev = historyRef.current;
-      const nextPast = [...prev.past, snapshot];
+      const nextPast = [...prev.past, entry];
       if (nextPast.length > maxHistory) {
         nextPast.splice(0, nextPast.length - maxHistory);
       }
@@ -119,7 +144,7 @@ export function useHistory<T>(
     [maxHistory, commit]
   );
 
-  const undo = useCallback(() => {
+  const undo = useCallback((): HistoryTransition<T> | undefined => {
     lastCoalesceRef.current = null;
     const prev = historyRef.current;
     if (prev.past.length === 0) return undefined;
@@ -129,10 +154,13 @@ export function useHistory<T>(
       present: previous,
       future: [prev.present, ...prev.future].slice(0, maxHistory),
     });
-    return previous;
+    return {
+      value: previous.value,
+      isDirty: previous.id !== savedIdRef.current,
+    };
   }, [maxHistory, commit]);
 
-  const redo = useCallback(() => {
+  const redo = useCallback((): HistoryTransition<T> | undefined => {
     lastCoalesceRef.current = null;
     const prev = historyRef.current;
     if (prev.future.length === 0) return undefined;
@@ -142,15 +170,24 @@ export function useHistory<T>(
       present: next,
       future: prev.future.slice(1),
     });
-    return next;
+    return {
+      value: next.value,
+      isDirty: next.id !== savedIdRef.current,
+    };
   }, [maxHistory, commit]);
+
+  const markSaved = useCallback(() => {
+    savedIdRef.current = historyRef.current.present.id;
+  }, []);
 
   const reset = useCallback(
     (nextInitial: T) => {
       lastCoalesceRef.current = null;
+      const id = allocId();
+      savedIdRef.current = id;
       commit({
         past: [],
-        present: nextInitial,
+        present: { id, value: nextInitial },
         future: [],
       });
     },
@@ -158,14 +195,16 @@ export function useHistory<T>(
   );
 
   return {
-    state: history.present,
+    state: history.present.value,
     stateRef: presentRef,
     canUndo: history.past.length > 0,
     canRedo: history.future.length > 0,
     set,
-    pushPastSnapshot,
+    captureEntry,
+    pushPastEntry,
     undo,
     redo,
+    markSaved,
     reset,
   };
 }
