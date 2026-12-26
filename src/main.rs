@@ -28,6 +28,7 @@ fn main() -> wry::Result<()> {
     let settings_store = SettingsStore::load();
     let fs_bridge = FsBridge::new();
     let pending_files: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let dirty_titles: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
 
     let mut force_new_window = false;
     let mut cli_files: Vec<String> = Vec::new();
@@ -138,6 +139,7 @@ fn main() -> wry::Result<()> {
     let protocol_fs = fs_bridge.clone();
     let protocol_pending = Arc::clone(&pending_files);
     let protocol_settings = settings_store.clone();
+    let protocol_dirty = Arc::clone(&dirty_titles);
     let drop_fs = fs_bridge.clone();
 
     let mut builder = WebViewBuilder::new()
@@ -147,6 +149,7 @@ fn main() -> wry::Result<()> {
                 &protocol_fs,
                 &protocol_pending,
                 &protocol_settings,
+                &protocol_dirty,
             )
             .map(Cow::Owned)
         })
@@ -243,6 +246,42 @@ fn main() -> wry::Result<()> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                if settings_store.get().confirm_close_dirty {
+                    let unsaved: Vec<String> = dirty_titles
+                        .lock()
+                        .map(|g| g.clone())
+                        .unwrap_or_default();
+                    if !unsaved.is_empty() {
+                        let desc = if unsaved.len() == 1 {
+                            format!(
+                                "文档「{}」有未保存的修改，确定要关闭窗口吗？",
+                                unsaved[0]
+                            )
+                        } else {
+                            let items = unsaved
+                                .iter()
+                                .map(|t| format!("• {}", t))
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            format!(
+                                "以下 {} 个文档有未保存的修改，确定要关闭窗口吗？\n\n{}",
+                                unsaved.len(),
+                                items
+                            )
+                        };
+                        let result = rfd::MessageDialog::new()
+                            .set_parent(&window)
+                            .set_title("未保存的修改 - UniOffice")
+                            .set_description(&desc)
+                            .set_level(rfd::MessageLevel::Warning)
+                            .set_buttons(rfd::MessageButtons::YesNo)
+                            .show();
+                        if result != rfd::MessageDialogResult::Yes {
+                            return;
+                        }
+                    }
+                }
+
                 if !window.is_minimized() {
                     let is_maximized = window.is_maximized();
                     tracked_window_state.maximized = is_maximized;

@@ -231,9 +231,9 @@ export const WordEditor: React.FC<EditorProps> = ({
     if (!editor) return;
     const key = `${tab.id}:${tab.version}`;
     if (loadedKeyRef.current === key) return;
-    loadedKeyRef.current = key;
 
     if (tab.bytes.length === 0) {
+      loadedKeyRef.current = key;
       savedHtmlRef.current = editor.getHTML();
       setWordCount(editor.getText().replace(/\s+/g, '').length);
       dirtyRef.current = true;
@@ -252,6 +252,7 @@ export const WordEditor: React.FC<EditorProps> = ({
       .convertToHtml({ arrayBuffer: arrayBuffer as ArrayBuffer })
       .then((res) => {
         if (cancelled) return;
+        loadedKeyRef.current = key;
         editor.commands.setContent(res.value || '<p></p>');
         savedHtmlRef.current = editor.getHTML();
         setWordCount(editor.getText().replace(/\s+/g, '').length);
@@ -260,6 +261,7 @@ export const WordEditor: React.FC<EditorProps> = ({
       })
       .catch(() => {
         if (cancelled) return;
+        loadedKeyRef.current = key;
         editor.commands.setContent('<p>无法解析该 Word 文档，请检查文件是否损坏。</p>');
         savedHtmlRef.current = editor.getHTML();
         dirtyRef.current = true;

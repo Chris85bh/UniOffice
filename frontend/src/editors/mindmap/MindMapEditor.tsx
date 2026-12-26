@@ -5,6 +5,8 @@ import {
   CornerDownRight,
   Trash2,
   FileDown,
+  Loader2,
+  AlertCircle,
 } from 'lucide-react';
 import { EditorProps } from '../../types/document';
 import { downloadBlobInBrowser } from '../../bridge/native';
@@ -209,6 +211,16 @@ function createDefaultMindMap(): MindNode {
   };
 }
 
+function isValidMindNode(v: unknown): v is MindNode {
+  if (!v || typeof v !== 'object') return false;
+  const obj = v as Record<string, unknown>;
+  return (
+    typeof obj.id === 'string' &&
+    typeof obj.text === 'string' &&
+    Array.isArray(obj.children)
+  );
+}
+
 /** Convert XMind content.json topic tree into MindNode */
 function convertXmindTopic(topic: Record<string, unknown>): MindNode {
   const attached =
@@ -218,12 +230,167 @@ function convertXmindTopic(topic: Record<string, unknown>): MindNode {
     typeof topic.customWidth === 'number' && Number.isFinite(topic.customWidth)
       ? clamp(topic.customWidth, MIN_NODE_W, MAX_NODE_W)
       : undefined;
+  const customHeight =
+    typeof topic.uniofficeHeight === 'number' &&
+    Number.isFinite(topic.uniofficeHeight)
+      ? clamp(topic.uniofficeHeight, MIN_NODE_H, MAX_NODE_H)
+      : undefined;
+  const color =
+    typeof topic.uniofficeColor === 'string' ? topic.uniofficeColor : undefined;
   return {
     id: String(topic.id ?? uid()),
     text: String(topic.title ?? '节点'),
+    ...(color ? { color } : {}),
     ...(customWidth !== undefined ? { width: customWidth } : {}),
+    ...(customHeight !== undefined ? { height: customHeight } : {}),
     children: attached.map(convertXmindTopic),
   };
+}
+
+/** Convert MindNode tree into XMind content.json topic format */
+function convertMindNodeToXmindTopic(node: MindNode): Record<string, unknown> {
+  const topic: Record<string, unknown> = {
+    id: node.id,
+    title: node.text,
+  };
+  if (typeof node.width === 'number' && Number.isFinite(node.width)) {
+    topic.customWidth = Math.round(clamp(node.width, MIN_NODE_W, MAX_NODE_W));
+  }
+  if (typeof node.height === 'number' && Number.isFinite(node.height)) {
+    topic.uniofficeHeight = Math.round(
+      clamp(node.height, MIN_NODE_H, MAX_NODE_H)
+    );
+  }
+  if (node.color) {
+    topic.uniofficeColor = node.color;
+  }
+  if (node.children.length > 0) {
+    topic.children = {
+      attached: node.children.map(convertMindNodeToXmindTopic),
+    };
+  }
+  return topic;
+}
+
+/** Convert legacy XMind 8 content.xml <topic> element into MindNode */
+function convertXmindXmlTopic(el: Element): MindNode {
+  const id = el.getAttribute('id') || uid();
+  let title = '节点';
+  const children: MindNode[] = [];
+
+  for (const child of Array.from(el.children)) {
+    const tag = child.localName;
+    if (tag === 'title') {
+      title = child.textContent ?? '节点';
+    } else if (tag === 'children') {
+      for (const topicsEl of Array.from(child.children)) {
+        if (topicsEl.localName === 'topics') {
+          const type = topicsEl.getAttribute('type');
+          if (!type || type === 'attached') {
+            for (const subTopic of Array.from(topicsEl.children)) {
+              if (subTopic.localName === 'topic') {
+                children.push(convertXmindXmlTopic(subTopic));
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return { id, text: title, children };
+}
+
+/** Convert FreeMind (.mm) <node> element into MindNode */
+function convertFreeMindNode(el: Element): MindNode {
+  const id = el.getAttribute('ID') || el.getAttribute('id') || uid();
+  const text = el.getAttribute('TEXT') ?? '节点';
+  const color = el.getAttribute('COLOR') || undefined;
+  const children: MindNode[] = [];
+  for (const child of Array.from(el.children)) {
+    if (child.localName === 'node') {
+      children.push(convertFreeMindNode(child));
+    }
+  }
+  return {
+    id,
+    text,
+    ...(color ? { color } : {}),
+    children,
+  };
+}
+
+/** Build a valid .xmind ZIP archive (preserving existing zip entries/sheets when available) */
+async function buildXmindBytes(
+  root: MindNode,
+  existingZipBytes: Uint8Array | null
+): Promise<Uint8Array> {
+  let zip: JSZip;
+  let sheets: Record<string, unknown>[] = [];
+
+  if (existingZipBytes) {
+    try {
+      zip = await JSZip.loadAsync(existingZipBytes);
+      const existingContent = zip.file('content.json');
+      if (existingContent) {
+        const parsed = JSON.parse(await existingContent.async('string'));
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          sheets = parsed as Record<string, unknown>[];
+        } else if (parsed && typeof parsed === 'object') {
+          sheets = [parsed as Record<string, unknown>];
+        }
+      }
+    } catch {
+      zip = new JSZip();
+    }
+  } else {
+    zip = new JSZip();
+  }
+
+  const rootTopic = convertMindNodeToXmindTopic(root);
+  if (sheets.length > 0) {
+    sheets[0] = {
+      ...sheets[0],
+      rootTopic,
+    };
+  } else {
+    sheets = [
+      {
+        id: 'sheet_' + uid(),
+        class: 'sheet',
+        title: root.text || '画布 1',
+        rootTopic,
+      },
+    ];
+  }
+
+  zip.file('content.json', JSON.stringify(sheets, null, 2));
+  if (!zip.file('metadata.json')) {
+    zip.file(
+      'metadata.json',
+      JSON.stringify(
+        { creator: { name: 'UniOffice', version: '1.0.0' } },
+        null,
+        2
+      )
+    );
+  }
+  if (!zip.file('manifest.json')) {
+    zip.file(
+      'manifest.json',
+      JSON.stringify(
+        {
+          'file-entries': {
+            'content.json': {},
+            'metadata.json': {},
+          },
+        },
+        null,
+        2
+      )
+    );
+  }
+
+  return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
 
 function computeTreeLayout(root: MindNode): {
@@ -323,18 +490,28 @@ export const MindMapEditor: React.FC<EditorProps> = ({
     canUndo,
     canRedo,
     set: setRoot,
+    captureEntry,
+    pushPastEntry,
     undo: undoHistory,
     redo: redoHistory,
     markSaved,
     reset: resetHistory,
   } = useHistory<MindNode>(createDefaultMindMap, { maxHistory: 50 });
 
+  const needsInitialLoad = !tab.isNew && tab.bytes.length > 0;
   const [selectedId, setSelectedId] = useState<string>('root');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [resizingId, setResizingId] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
+  const [loadState, setLoadState] = useState<'ready' | 'loading' | 'error'>(
+    needsInitialLoad ? 'loading' : 'ready'
+  );
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadedKeyRef = useRef<string | null>(null);
+  const xmindZipBytesRef = useRef<Uint8Array | null>(null);
+  const loadStateRef = useRef(loadState);
+  loadStateRef.current = loadState;
 
   const handleUndo = useCallback(() => {
     const res = undoHistory();
@@ -362,51 +539,131 @@ export const MindMapEditor: React.FC<EditorProps> = ({
   );
   const resetZoom = useCallback(() => setZoom(1), []);
 
-  // Load .unimind / .json / .xmind
+  // Load .unimind / .json / .xmind / .mm
   useEffect(() => {
     const key = `${tab.id}:${tab.version}`;
     if (loadedKeyRef.current === key) return;
-    loadedKeyRef.current = key;
 
-    if (tab.bytes.length === 0) return;
+    if (tab.isNew || tab.bytes.length === 0) {
+      loadedKeyRef.current = key;
+      xmindZipBytesRef.current = null;
+      setLoadState('ready');
+      setLoadError(null);
+      return;
+    }
+
     let cancelled = false;
+    setLoadState('loading');
+    setLoadError(null);
+
     const load = async () => {
       try {
-        if (tab.title.toLowerCase().endsWith('.xmind')) {
-          const zip = await JSZip.loadAsync(tab.bytes);
-          const contentFile = zip.file('content.json');
-          if (contentFile) {
-            const json = JSON.parse(await contentFile.async('string'));
-            const sheet = Array.isArray(json) ? json[0] : json;
-            if (sheet?.rootTopic && !cancelled) {
-              const tree = convertXmindTopic(sheet.rootTopic);
-              resetHistory(tree);
-              setSelectedId(tree.id);
+        const lowerTitle = tab.title.toLowerCase();
+        let tree: MindNode | null = null;
+        let validXmindZip: Uint8Array | null = null;
+
+        if (lowerTitle.endsWith('.xmind')) {
+          try {
+            const zip = await JSZip.loadAsync(tab.bytes);
+            validXmindZip = tab.bytes;
+            const contentFile = zip.file('content.json');
+            if (contentFile) {
+              const json = JSON.parse(await contentFile.async('string'));
+              const sheet = Array.isArray(json) ? json[0] : json;
+              if (sheet?.rootTopic) {
+                tree = convertXmindTopic(sheet.rootTopic);
+              }
+            } else {
+              const xmlFile = zip.file('content.xml');
+              if (xmlFile) {
+                const xmlStr = await xmlFile.async('string');
+                const doc = new DOMParser().parseFromString(
+                  xmlStr,
+                  'application/xml'
+                );
+                const rootTopicEl = doc.querySelector('sheet > topic, topic');
+                if (rootTopicEl) {
+                  tree = convertXmindXmlTopic(rootTopicEl);
+                }
+              }
             }
+          } catch {
+            // Compatibility recovery: if a .xmind file was previously saved as
+            // plain UniOffice JSON, try parsing it as MindNode JSON so user data is recovered.
+            validXmindZip = null;
+            const text = new TextDecoder('utf-8').decode(tab.bytes);
+            const parsed = JSON.parse(text);
+            if (isValidMindNode(parsed)) {
+              tree = parsed;
+            }
+          }
+        } else if (lowerTitle.endsWith('.mm')) {
+          const xmlStr = new TextDecoder('utf-8').decode(tab.bytes);
+          const doc = new DOMParser().parseFromString(
+            xmlStr,
+            'application/xml'
+          );
+          const rootNodeEl = doc.querySelector('map > node, node');
+          if (rootNodeEl) {
+            tree = convertFreeMindNode(rootNodeEl);
           }
         } else {
           const text = new TextDecoder('utf-8').decode(tab.bytes);
           const parsed = JSON.parse(text);
-          if (parsed?.id && parsed?.text && !cancelled) {
-            resetHistory(parsed);
-            setSelectedId(parsed.id);
+          if (isValidMindNode(parsed)) {
+            tree = parsed;
           }
         }
-      } catch {
-        // keep default mind map on invalid input
+
+        if (!cancelled) {
+          loadedKeyRef.current = key;
+          if (tree) {
+            xmindZipBytesRef.current = validXmindZip;
+            resetHistory(tree);
+            setSelectedId(tree.id);
+            setLoadState('ready');
+          } else {
+            setLoadError('无法识别该思维导图文件的内部结构');
+            setLoadState('error');
+          }
+        }
+      } catch (err) {
+        if (!cancelled) {
+          loadedKeyRef.current = key;
+          setLoadError(
+            err instanceof Error ? err.message : '解析思维导图文件失败'
+          );
+          setLoadState('error');
+        }
       }
     };
     load();
     return () => {
       cancelled = true;
     };
-  }, [tab.id, tab.version, tab.bytes, tab.title, resetHistory]);
+  }, [tab.id, tab.version, tab.bytes, tab.title, tab.isNew, resetHistory]);
+
+  const isXmindTab = tab.title.toLowerCase().endsWith('.xmind');
 
   useEffect(() => {
     registerHandle({
-      defaultExt: 'unimind',
-      exportBytes: async () =>
-        new TextEncoder().encode(JSON.stringify(rootRef.current, null, 2)),
+      defaultExt: isXmindTab ? 'xmind' : 'unimind',
+      exportBytes: async () => {
+        if (loadStateRef.current !== 'ready') {
+          throw new Error('思维导图尚未加载完成，无法保存');
+        }
+        if (isXmindTab) {
+          const bytes = await buildXmindBytes(
+            rootRef.current,
+            xmindZipBytesRef.current
+          );
+          xmindZipBytesRef.current = bytes;
+          return bytes;
+        }
+        return new TextEncoder().encode(
+          JSON.stringify(rootRef.current, null, 2)
+        );
+      },
       undo: handleUndo,
       redo: handleRedo,
       zoomIn,
@@ -415,7 +672,17 @@ export const MindMapEditor: React.FC<EditorProps> = ({
       markSaved,
     });
     return () => registerHandle(null);
-  }, [registerHandle, rootRef, handleUndo, handleRedo, zoomIn, zoomOut, resetZoom, markSaved]);
+  }, [
+    registerHandle,
+    rootRef,
+    isXmindTab,
+    handleUndo,
+    handleRedo,
+    zoomIn,
+    zoomOut,
+    resetZoom,
+    markSaved,
+  ]);
 
   const mutateTree = (
     fn: (node: MindNode) => MindNode,
@@ -477,7 +744,8 @@ export const MindMapEditor: React.FC<EditorProps> = ({
     const startW = ln.w;
     const startH = ln.h;
     const targetId = ln.node.id;
-    const beforeTree = structuredClone(rootRef.current);
+    const beforeEntry = captureEntry();
+    const beforeTree = beforeEntry.value;
     const currentZoom = zoom;
     let moved = false;
 
@@ -522,10 +790,8 @@ export const MindMapEditor: React.FC<EditorProps> = ({
       setResizingId(null);
 
       if (moved) {
-        const finalTree = rootRef.current;
-        // Restore pre-drag snapshot silently, then commit final tree as one undoable step
-        setRoot(beforeTree, { record: false });
-        setRoot(finalTree);
+        // Push the original pre-drag HistoryEntry (preserving its revision id) onto past
+        pushPastEntry(beforeEntry);
         onDirtyChange(true);
       }
     };
@@ -593,7 +859,7 @@ export const MindMapEditor: React.FC<EditorProps> = ({
 
   // Keyboard shortcuts: Tab = child, Enter = sibling, Delete = remove
   useEffect(() => {
-    if (!isActive) return;
+    if (!isActive || loadState !== 'ready') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (editingId) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -698,6 +964,22 @@ export const MindMapEditor: React.FC<EditorProps> = ({
       </div>
 
       {/* Mind Map Canvas */}
+      {loadState === 'loading' ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center bg-[#fafafa] text-sm text-zinc-400">
+          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+          正在加载思维导图...
+        </div>
+      ) : loadState === 'error' ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 bg-[#fafafa] px-6 text-center">
+          <AlertCircle className="h-8 w-8 text-rose-500" />
+          <div className="text-sm font-medium text-zinc-800">
+            无法打开思维导图文件
+          </div>
+          <div className="max-w-md text-xs text-zinc-500">
+            {loadError || '文件格式不受支持或已损坏'}
+          </div>
+        </div>
+      ) : (
       <div className="min-h-0 flex-1 overflow-auto bg-[#fafafa]">
         <div
           className="relative origin-top-left"
@@ -847,6 +1129,7 @@ export const MindMapEditor: React.FC<EditorProps> = ({
           </div>
         </div>
       </div>
+      )}
 
       {/* Status Bar */}
       <div className="flex h-7 shrink-0 items-center justify-between border-t border-zinc-200/80 bg-white px-4 text-[11px] text-zinc-400">

@@ -296,7 +296,7 @@ export const SettingsModal: React.FC = () => {
                       关闭未保存文档时确认
                     </div>
                     <p className="text-xs leading-relaxed text-zinc-500">
-                      关闭包含未保存修改的标签页前弹出提示确认，避免意外丢失编辑内容。
+                      关闭包含未保存修改的标签页或窗口前弹出提示确认，避免意外丢失编辑内容。
                     </p>
                   </div>
                   <Switch

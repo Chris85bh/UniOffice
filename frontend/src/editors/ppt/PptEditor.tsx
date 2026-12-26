@@ -11,6 +11,8 @@ import {
   X,
   ChevronLeft,
   ChevronRight,
+  Loader2,
+  AlertCircle,
 } from 'lucide-react';
 import { EditorProps } from '../../types/document';
 import { useHistory, SetHistoryOptions } from '../../hooks/useHistory';
@@ -140,7 +142,9 @@ async function importPptxBytes(bytes: Uint8Array): Promise<Slide[]> {
       return na - nb;
     });
 
-  if (slidePaths.length === 0) return createDefaultSlides();
+  if (slidePaths.length === 0) {
+    throw new Error('该 PPTX 文件中未找到任何幻灯片');
+  }
 
   const parser = new DOMParser();
   const slides: Slide[] = [];
@@ -216,13 +220,20 @@ export const PptEditor: React.FC<EditorProps> = ({
     reset: resetHistory,
   } = useHistory<Slide[]>(createDefaultSlides, { maxHistory: 50 });
 
+  const needsInitialLoad = !tab.isNew && tab.bytes.length > 0;
   const [activeIdx, setActiveIdx] = useState(0);
   const [selectedElId, setSelectedElId] = useState<string | null>(null);
   const [presenting, setPresenting] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [loadState, setLoadState] = useState<'ready' | 'loading' | 'error'>(
+    needsInitialLoad ? 'loading' : 'ready'
+  );
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const loadedKeyRef = useRef<string | null>(null);
+  const loadStateRef = useRef(loadState);
+  loadStateRef.current = loadState;
 
   const handleUndo = useCallback(() => {
     const res = undoHistory();
@@ -254,30 +265,53 @@ export const PptEditor: React.FC<EditorProps> = ({
   useEffect(() => {
     const key = `${tab.id}:${tab.version}`;
     if (loadedKeyRef.current === key) return;
-    loadedKeyRef.current = key;
 
-    if (tab.bytes.length === 0) return;
+    if (tab.isNew || tab.bytes.length === 0) {
+      loadedKeyRef.current = key;
+      if (!tab.isNew) {
+        resetHistory([{ id: uid(), bg: '#ffffff', elements: [] }]);
+        setActiveIdx(0);
+      }
+      setLoadState('ready');
+      setLoadError(null);
+      return;
+    }
+
     let cancelled = false;
+    setLoadState('loading');
+    setLoadError(null);
+
     importPptxBytes(tab.bytes)
       .then((loaded) => {
         if (!cancelled) {
+          loadedKeyRef.current = key;
           resetHistory(loaded);
           setActiveIdx(0);
+          setLoadState('ready');
         }
       })
-      .catch(() => {
-        // fallback to default slides
+      .catch((err) => {
+        if (!cancelled) {
+          loadedKeyRef.current = key;
+          setLoadError(
+            err instanceof Error ? err.message : '解析 PPTX 文件失败'
+          );
+          setLoadState('error');
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [tab.id, tab.version, tab.bytes, resetHistory]);
+  }, [tab.id, tab.version, tab.bytes, tab.isNew, resetHistory]);
 
   // Register .pptx export and undo/redo/zoom
   useEffect(() => {
     registerHandle({
       defaultExt: 'pptx',
       exportBytes: async () => {
+        if (loadStateRef.current !== 'ready') {
+          throw new Error('演示文稿尚未加载完成，无法保存');
+        }
         const pptx = new PptxGenJS();
         pptx.layout = 'LAYOUT_16x9'; // 10 x 5.625 inches
         for (const s of slidesRef.current) {
@@ -616,6 +650,22 @@ export const PptEditor: React.FC<EditorProps> = ({
       </div>
 
       {/* Main Split: Thumbnails + Stage */}
+      {loadState === 'loading' ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center bg-[#f4f4f5] text-sm text-zinc-400">
+          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+          正在加载演示文稿...
+        </div>
+      ) : loadState === 'error' ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 bg-[#f4f4f5] px-6 text-center">
+          <AlertCircle className="h-8 w-8 text-rose-500" />
+          <div className="text-sm font-medium text-zinc-800">
+            无法打开演示文稿
+          </div>
+          <div className="max-w-md text-xs text-zinc-500">
+            {loadError || '文件格式不受支持或已损坏'}
+          </div>
+        </div>
+      ) : (
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Left Slide List */}
         <aside className="w-48 shrink-0 overflow-y-auto border-r border-zinc-200/80 bg-white p-3">
@@ -730,9 +780,10 @@ export const PptEditor: React.FC<EditorProps> = ({
           </div>
         </div>
       </div>
+      )}
 
       {/* Fullscreen Presentation Overlay */}
-      {presenting && (
+      {presenting && loadState === 'ready' && (
         <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-zinc-950 p-6">
           <div
             className="relative aspect-video w-full max-w-[1200px] overflow-hidden rounded-lg shadow-2xl"

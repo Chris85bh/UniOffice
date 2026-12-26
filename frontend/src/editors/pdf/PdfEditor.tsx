@@ -77,6 +77,7 @@ export const PdfEditor: React.FC<EditorProps> = ({
   const [noteMode, setNoteMode] = useState(false);
   const [noteText, setNoteText] = useState('Reviewed');
   const [rendering, setRendering] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const loadedKeyRef = useRef<string | null>(null);
@@ -108,31 +109,38 @@ export const PdfEditor: React.FC<EditorProps> = ({
   );
   const resetZoom = useCallback(() => setScale(1), []);
 
-  // Initialize PDF bytes (either from file or create a fresh A4 PDF)
+  // Initialize PDF bytes (either from file or create a fresh A4 PDF for new docs)
   useEffect(() => {
     const key = `${tab.id}:${tab.version}`;
     if (loadedKeyRef.current === key) return;
-    loadedKeyRef.current = key;
 
     let cancelled = false;
+    setLoadError(null);
     if (tab.bytes.length > 0) {
+      loadedKeyRef.current = key;
       resetHistory({ bytes: new Uint8Array(tab.bytes), pageNum: 1 });
-    } else {
+    } else if (tab.isNew) {
       createSamplePdf().then((bytes) => {
-        if (!cancelled) resetHistory({ bytes, pageNum: 1 });
+        if (!cancelled) {
+          loadedKeyRef.current = key;
+          resetHistory({ bytes, pageNum: 1 });
+        }
       });
+    } else {
+      loadedKeyRef.current = key;
+      setLoadError('该 PDF 文件为空或无法读取');
     }
     return () => {
       cancelled = true;
     };
-  }, [tab.id, tab.version, tab.bytes, resetHistory]);
+  }, [tab.id, tab.version, tab.bytes, tab.isNew, resetHistory]);
 
   useEffect(() => {
     registerHandle({
       defaultExt: 'pdf',
       exportBytes: async () => {
         if (snapshotRef.current?.bytes) return snapshotRef.current.bytes;
-        return createSamplePdf();
+        throw new Error('PDF 文档尚未加载完成，无法保存');
       },
       undo: handleUndo,
       redo: handleRedo,
@@ -373,6 +381,9 @@ export const PdfEditor: React.FC<EditorProps> = ({
 
       {/* PDF Canvas Viewport */}
       <div className="flex min-h-0 flex-1 items-start justify-center overflow-auto p-8">
+        {loadError ? (
+          <div className="my-auto text-sm text-rose-600">{loadError}</div>
+        ) : (
         <div className="relative rounded-lg border border-zinc-200/80 bg-white shadow-sm">
           <canvas
             ref={canvasRef}
@@ -385,6 +396,7 @@ export const PdfEditor: React.FC<EditorProps> = ({
             </div>
           )}
         </div>
+        )}
       </div>
 
       {/* Status Bar */}

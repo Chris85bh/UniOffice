@@ -27,6 +27,7 @@ import {
 import {
   getInitialCliFiles,
   isNativeRuntime,
+  syncNativeDirtyState,
   writeNativeFile,
 } from '../bridge/native';
 import { WelcomeView } from './WelcomeView';
@@ -93,6 +94,35 @@ export const Workbench: React.FC = () => {
   useEffect(() => {
     loadSettings();
   }, [loadSettings]);
+
+  // Sync dirty tabs to native host (for window close confirmation) and guard browser unload
+  useEffect(() => {
+    const dirtyTitles = tabs.filter((t) => t.dirty).map((t) => t.title);
+    syncNativeDirtyState(dirtyTitles);
+
+    let cancelled = false;
+    let attached = false;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+
+    if (dirtyTitles.length > 0 && settings.confirmCloseDirty) {
+      isNativeRuntime().then((native) => {
+        if (!cancelled && !native) {
+          window.addEventListener('beforeunload', onBeforeUnload);
+          attached = true;
+        }
+      });
+    }
+
+    return () => {
+      cancelled = true;
+      if (attached) {
+        window.removeEventListener('beforeunload', onBeforeUnload);
+      }
+    };
+  }, [tabs, settings.confirmCloseDirty]);
 
   // Listen to native wry CLI initial files & drag-drop events
   useEffect(() => {

@@ -191,6 +191,19 @@ export async function openFileInNewWindow(filePath?: string): Promise<void> {
   }
 }
 
+export async function syncNativeDirtyState(dirtyTitles: string[]): Promise<void> {
+  if (!(await isNativeRuntime())) return;
+  try {
+    await fetch(`${NATIVE_API_BASE}/api/window/dirty-state`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dirty_titles: dirtyTitles }),
+    });
+  } catch {
+    // ignore transient bridge errors
+  }
+}
+
 /** Browser fallback: trigger download */
 export function downloadBlobInBrowser(bytes: Uint8Array, filename: string) {
   const blob = new Blob([bytes as unknown as BlobPart]);

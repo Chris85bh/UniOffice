@@ -10,6 +10,7 @@ import {
   AlignLeft,
   AlignCenter,
   AlignRight,
+  AlertCircle,
 } from 'lucide-react';
 import { EditorProps } from '../../types/document';
 import { downloadBlobInBrowser } from '../../bridge/native';
@@ -171,15 +172,21 @@ export const ExcelEditor: React.FC<EditorProps> = ({
   onDirtyChange,
   registerHandle,
 }) => {
-  const initialSheets = useMemo<SheetData[]>(() => {
+  const { initialSheets, parseError } = useMemo<{
+    initialSheets: SheetData[];
+    parseError: string | null;
+  }>(() => {
     if (tab.bytes.length === 0) {
-      return tab.isNew
-        ? createDefaultWorkbook()
-        : [{ name: 'Sheet1', rows: createEmptyRows() }];
+      return {
+        initialSheets: tab.isNew
+          ? createDefaultWorkbook()
+          : [{ name: 'Sheet1', rows: createEmptyRows() }],
+        parseError: null,
+      };
     }
     try {
       const wb = XLSX.read(tab.bytes, { type: 'array' });
-      return wb.SheetNames.map((name) => {
+      const parsed = wb.SheetNames.map((name) => {
         const ws = wb.Sheets[name];
         const aoa = XLSX.utils.sheet_to_json<unknown[]>(ws, {
           header: 1,
@@ -200,8 +207,18 @@ export const ExcelEditor: React.FC<EditorProps> = ({
         });
         return { name, rows };
       });
-    } catch {
-      return createDefaultWorkbook();
+      return {
+        initialSheets:
+          parsed.length > 0
+            ? parsed
+            : [{ name: 'Sheet1', rows: createEmptyRows() }],
+        parseError: null,
+      };
+    } catch (err) {
+      return {
+        initialSheets: [{ name: 'Sheet1', rows: createEmptyRows() }],
+        parseError: err instanceof Error ? err.message : '无法解析该表格文件',
+      };
     }
   }, [tab.bytes, tab.isNew]);
 
@@ -269,6 +286,9 @@ export const ExcelEditor: React.FC<EditorProps> = ({
     registerHandle({
       defaultExt: ext,
       exportBytes: async () => {
+        if (parseError) {
+          throw new Error('表格加载失败，无法保存');
+        }
         const wb = XLSX.utils.book_new();
         for (const s of workbookRef.current.sheets) {
           const ws = XLSX.utils.aoa_to_sheet(s.rows);
@@ -286,7 +306,7 @@ export const ExcelEditor: React.FC<EditorProps> = ({
       markSaved,
     });
     return () => registerHandle(null);
-  }, [registerHandle, tab.title, workbookRef, handleUndo, handleRedo, zoomIn, zoomOut, resetZoom, markSaved]);
+  }, [registerHandle, tab.title, workbookRef, parseError, handleUndo, handleRedo, zoomIn, zoomOut, resetZoom, markSaved]);
 
   const updateCell = (r: number, c: number, val: string) => {
     setWorkbook(
@@ -466,6 +486,16 @@ export const ExcelEditor: React.FC<EditorProps> = ({
       </div>
 
       {/* Formula Bar */}
+      {parseError ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 bg-[#fafafa] px-6 text-center">
+          <AlertCircle className="h-8 w-8 text-rose-500" />
+          <div className="text-sm font-medium text-zinc-800">
+            无法打开表格文件
+          </div>
+          <div className="max-w-md text-xs text-zinc-500">{parseError}</div>
+        </div>
+      ) : (
+      <>
       <div className="flex h-8 shrink-0 items-center border-b border-zinc-200/80 bg-[#fafafa] px-2 text-xs">
         <div className="flex w-14 shrink-0 items-center justify-center border-r border-zinc-200 font-mono font-medium text-zinc-600">
           {colIndexToLetter(selected.c)}
@@ -613,6 +643,8 @@ export const ExcelEditor: React.FC<EditorProps> = ({
           支持公式：SUM / AVERAGE / MIN / MAX / COUNT
         </span>
       </div>
+      </>
+      )}
     </div>
   );
 };

@@ -37,6 +37,12 @@ struct OpenWindowFileRequest {
     path: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct DirtyStateRequest {
+    #[serde(default)]
+    dirty_titles: Vec<String>,
+}
+
 fn default_filename() -> String {
     "untitled".to_string()
 }
@@ -64,6 +70,7 @@ pub fn handle_protocol(
     fs_bridge: &FsBridge,
     pending_files: &Arc<Mutex<Vec<String>>>,
     settings_store: &SettingsStore,
+    dirty_titles: &Arc<Mutex<Vec<String>>>,
 ) -> Response<Vec<u8>> {
     if request.method() == Method::OPTIONS {
         return cors_headers(Response::builder())
@@ -215,6 +222,16 @@ pub fn handle_protocol(
                     return json_response(StatusCode::INTERNAL_SERVER_ERROR, body);
                 }
             }
+        }
+        (&Method::POST, "/api/window/dirty-state") => {
+            let payload: DirtyStateRequest = serde_json::from_slice(request.body())
+                .unwrap_or(DirtyStateRequest {
+                    dirty_titles: Vec::new(),
+                });
+            if let Ok(mut guard) = dirty_titles.lock() {
+                *guard = payload.dirty_titles;
+            }
+            return json_response(StatusCode::OK, r#"{"ok":true}"#.into());
         }
         (&Method::GET, "/api/file") => {
             let Some(file_path) = query.get("path") else {
